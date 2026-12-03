@@ -45,24 +45,31 @@ type priceCheckUpload struct {
 // POST /api/price_check/upload — multipart field "file": .csv or .xlsx with
 // a VIN column and a price column. Returns the cars as JSON.
 func (cfg *apiConfig) handlerPriceCheckUpload(w http.ResponseWriter, r *http.Request) {
-	if err := parseUploads(w, r); err != nil {
-		respondErr(w, r, err, "")
+	res, err := readCarList(w, r)
+	if err != nil {
+		respondErr(w, r, err, "could not read the spreadsheet")
 		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// readCarList reads the uploaded export in multipart field "file": a .csv or
+// .xlsx with a VIN column and a price column.
+func readCarList(w http.ResponseWriter, r *http.Request) (priceCheckUpload, error) {
+	var res priceCheckUpload
+	if err := parseUploads(w, r); err != nil {
+		return res, err
 	}
 	f, h, err := r.FormFile("file")
 	if err != nil {
-		respondErr(w, r, badRequest("missing the spreadsheet (.csv or .xlsx)"), "")
-		return
+		return res, badRequest("missing the spreadsheet (.csv or .xlsx)")
 	}
 	defer f.Close()
 
 	data, err := io.ReadAll(f)
 	if err != nil {
-		respondErr(w, r, badRequest("could not read the upload"), "")
-		return
+		return res, badRequest("could not read the upload")
 	}
-
-	var res priceCheckUpload
 	switch strings.ToLower(filepath.Ext(h.Filename)) {
 	case ".csv":
 		res, err = parsePriceCheckCSV(data)
@@ -72,11 +79,10 @@ func (cfg *apiConfig) handlerPriceCheckUpload(w http.ResponseWriter, r *http.Req
 		err = badRequest("%q isn't a .csv or .xlsx file", h.Filename)
 	}
 	if err != nil {
-		respondErr(w, r, err, "could not read the spreadsheet")
-		return
+		return res, err
 	}
 	res.File = h.Filename
-	writeJSON(w, http.StatusOK, res)
+	return res, nil
 }
 
 // GET /api/avis/status — progress of the Avis price download.

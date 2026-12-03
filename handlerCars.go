@@ -47,27 +47,28 @@ type carsPage struct {
 	Offset    int32     `json:"offset"`
 	DibsNames []string  `json:"dibsNames"`
 	WaveName  string    `json:"waveName"`
-	// The most recent nationwide sheet saved, and whether this page is limited
-	// to its cars ("latest") or includes older ones ("all").
-	Latest *importJSON `json:"latest,omitempty"`
-	Scope  string      `json:"scope"`
-	// Pasted VINs that aren't in the cars table at all (only set when vins is).
-	NotFound []string `json:"notFound,omitempty"`
+	// The most recent nationwide sheet saved, and the batches shown (see
+	// handlerBatches; null means every car).
+	Latest  *importJSON `json:"latest,omitempty"`
+	Batches []int64     `json:"batches"`
+	// Pasted VINs that aren't in the cars table at all, and those that are but
+	// belong to batches not shown (only set when vins is).
+	NotFound    []string `json:"notFound,omitempty"`
+	NotSelected []string `json:"notSelected,omitempty"`
 }
 
-// GET /api/cars?q=&state=OK&state=TX&city=OK|Tulsa&vins=A,B&scope=latest&limit=50&offset=0
+// GET /api/cars?q=&state=OK&state=TX&city=OK|Tulsa&vins=A,B&batch=15&batch=11&limit=50&offset=0
 //
 // q matches VIN, make, model or city (case-insensitive substring). vins is an
 // exact VIN list separated by commas, semicolons or whitespace. state and
 // city may repeat (any of them matches); a city is "ST|City". A q containing
 // commas is treated as vins. limit=all returns every matching car.
 //
-// Without a search (q or vins), only the cars of the most recent nationwide
-// sheet are returned, unless scope=all. A search always covers every car.
+// Only the cars of the batches asked for are returned, searches included (see
+// selectedBatches: the latest sheet's by default, scope=all for every car).
 //
-// marked=1 keeps only the latest sheet's cars that have a dibs, a 2nd Wave
-// tick or a note (whatever the search or scope); it combines with the other
-// filters.
+// marked=1 keeps only the cars that have a dibs, a 2nd Wave tick or a note;
+// it combines with the other filters.
 func (cfg *apiConfig) handlerSearchCars(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
 
@@ -91,20 +92,15 @@ func (cfg *apiConfig) handlerSearchCars(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	marked := qs.Get("marked") == "1"
-	scope := "all"
-	var importID *int64
-	if latest != nil && (marked || search == "" && len(vins) == 0 && qs.Get("scope") != "all") {
-		scope = "latest"
-		importID = &latest.ID
-	}
+	batches := selectedBatches(qs, latest)
 
 	filter := database.CountCarsParams{
-		Search:   optional(search),
-		States:   cleanList(qs["state"]),
-		Places:   cleanList(qs["city"]), // "ST|City"
-		Vins:     vins,                  // nil means "no VIN filter"
-		ImportID: importID,
-		Marked:   marked,
+		Search:    optional(search),
+		States:    cleanList(qs["state"]),
+		Places:    cleanList(qs["city"]), // "ST|City"
+		Vins:      vins,                  // nil means "no VIN filter"
+		ImportIds: batches,
+		Marked:    marked,
 	}
 
 	total, err := cfg.dbQueries.CountCars(ctx, filter)
@@ -113,14 +109,14 @@ func (cfg *apiConfig) handlerSearchCars(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	cars, err := cfg.dbQueries.SearchCars(ctx, database.SearchCarsParams{
-		Search:   filter.Search,
-		States:   filter.States,
-		Places:   filter.Places,
-		Vins:     filter.Vins,
-		ImportID: filter.ImportID,
-		Marked:   filter.Marked,
-		Lim:      limit,
-		Off:      offset,
+		Search:    filter.Search,
+		States:    filter.States,
+		Places:    filter.Places,
+		Vins:      filter.Vins,
+		ImportIds: filter.ImportIds,
+		Marked:    filter.Marked,
+		Lim:       limit,
+		Off:       offset,
 	})
 	if err != nil {
 		respondErr(w, r, err, "could not load inventory")
@@ -149,21 +145,23 @@ func (cfg *apiConfig) handlerSearchCars(w http.ResponseWriter, r *http.Request) 
 
 	page := carsPage{
 		Cars: make([]carJSON, 0, len(cars)), Total: total, Limit: limit, Offset: offset,
-		DibsNames: dibsNames, WaveName: waveName, Latest: latest, Scope: scope,
+		DibsNames: dibsNames, WaveName: waveName, Latest: latest, Batches: batches,
 	}
 	if len(vins) > 0 {
-		existing, err := cfg.dbQueries.ExistingVins(ctx, vins)
+		existing, err := cfg.dbQueries.VinBatches(ctx, vins)
 		if err != nil {
 			respondErr(w, r, err, "could not load inventory")
 			return
 		}
-		found := make(map[string]bool, len(existing))
-		for _, v := range existing {
-			found[v] = true
+		batchOf := make(map[string]*int64, len(existing))
+		for _, e := range existing {
+			batchOf[e.Vin] = e.LastImportID
 		}
 		for _, v := range vins {
-			if !found[v] {
+			if b, ok := batchOf[v]; !ok {
 				page.NotFound = append(page.NotFound, v)
+			} else if !inBatches(b, batches) {
+				page.NotSelected = append(page.NotSelected, v)
 			}
 		}
 	}

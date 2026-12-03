@@ -585,3 +585,38 @@ dialog.modal > .status { margin: 12px 20px 0; }
   padding: 8px 12px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted);
 }
 .ms-clear:disabled { color: var(--muted); cursor: default; text-decoration: none; opacity: .6; }
+
+/* ---------- Nationwide page: compare ---------- */
+
+.narrow-col { max-width: 712px; margin: 0 auto; }
+main.full { max-width: 1640px; }
+.missing { margin-top: 28px; }
+.missing.pivot .table-wrap { max-width: 712px; }
+.missing .toolbar { flex-wrap: nowrap; justify-content: space-between; }
+.missing-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.missing-actions .btn { flex: none; }
+.missing .check { display: flex; width: fit-content; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 14px; cursor: pointer; }
+.missing .check input { margin: 0; accent-color: var(--accent); }
+.missing h2 { margin: 0; font-size: 17px; }
+.missing .toolbar p { margin: 2px 0 0; font-size: 14px; }
+.unknown-codes { margin: 0 0 8px; color: var(--err); font-size: 14px; }
+.missing-wrap { max-height: calc(100vh - 150px); overflow: auto; }
+#missing-table th { cursor: default; z-index: 1; }
+#missing-table th.num { text-align: right; }
+#missing-table tfoot td { font-weight: 600; background: var(--surface-2); position: sticky; bottom: 0; border-top: 1px solid var(--border); }
+
+/* ---------- Fix airport codes ---------- */
+
+.codes-wrap { max-height: calc(100vh - 260px); overflow: auto; }
+#codes th { cursor: default; z-index: 1; }
+#codes th.num { text-align: right; }
+#codes th.code-input-col { width: 220px; }
+#codes th.code-state-col { width: 80px; }
+#codes td.code-cell { padding: 4px 6px; }
+.code-input {
+  width: 100%; font: inherit; font-size: 14px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px;
+}
+.code-input[data-field="state"] { text-transform: uppercase; }
+.code-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+#codes tr.row-invalid td.code-cell .code-input { border-color: var(--err); background: var(--err-soft); }

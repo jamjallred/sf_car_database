@@ -64,15 +64,15 @@ func (q *Queries) ExistingVins(ctx context.Context, vins []string) ([]string, er
 
 const listDibbedCars = `-- name: ListDibbedCars :many
 SELECT c.state, c.city, c.year, c.make, c.model, c.trim, c.drive, c.vin, c.color, c.miles, c.price, c.msrp, c.timestamp, c.last_import_id FROM cars c
-WHERE ($1::bigint IS NULL OR c.last_import_id = $1::bigint)
+WHERE ($1::bigint[] IS NULL OR c.last_import_id = ANY($1::bigint[]))
   AND EXISTS (SELECT 1 FROM car_dibs d WHERE d.vin = c.vin)
 ORDER BY c.state, c.city, c.year, c.make, c.model, c.vin
 `
 
-// Cars with at least one active dibs, limited to one nationwide import when
-// import_id is given.
-func (q *Queries) ListDibbedCars(ctx context.Context, importID *int64) ([]Car, error) {
-	rows, err := q.db.Query(ctx, listDibbedCars, importID)
+// Cars with at least one active dibs, limited to the batches (cars whose
+// latest nationwide import is one of import_ids) when import_ids is given.
+func (q *Queries) ListDibbedCars(ctx context.Context, importIds []int64) ([]Car, error) {
+	rows, err := q.db.Query(ctx, listDibbedCars, importIds)
 	if err != nil {
 		return nil, err
 	}

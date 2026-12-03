@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fix airport codes · SF Car Database</title>
+  <link rel="stylesheet" href="/app/static/css/app.css?v=15">
+  <script src="/app/static/js/common.js?v=4" defer></script>
+</head>
+<body>
+  <header id="topbar" class="topbar"></header>
+  <main>
+    <div class="page-head">
+      <h1>Fix airport codes</h1>
+      <p>Airport codes from the in-service export that aren't in the airport code map, so their cars were left off the nationwide sheet. Type each code's City and State, then press <b>Submit Changes</b> to save them to <code>Airport_Codes.xlsx</code>. Enter moves to the next empty cell. The cars go on the nationwide sheet the next time it's generated.</p>
+    </div>
+
+    <div class="toolbar">
+      <span class="muted" id="codes-info">Loading…</span>
+      <span class="count" id="ready-info"></span>
+    </div>
+    <div class="table-wrap codes-wrap">
+      <table id="codes">
+        <thead>
+          <tr>
+            <th scope="col" class="code-input-col">City</th>
+            <th scope="col" class="code-state-col">State</th>
+            <th scope="col">Chkin Loc Mnem</th>
+            <th scope="col">Rental Zone Desc</th>
+            <th scope="col">District Desc</th>
+            <th scope="col">Rental Desc</th>
+            <th scope="col" class="num">Cars</th>
+          </tr>
+        </thead>
+        <tbody><tr><td class="empty" colspan="7">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="actions">
+      <button class="btn" id="submit-codes" type="button" disabled><span class="spinner"></span><span class="label">Submit Changes</span></button>
+      <button class="btn secondary" id="clear-codes" type="button" hidden>Clear entries</button>
+    </div>
+    <div class="status" id="codes-status" role="status"></div>
+  </main>
+  <script src="/app/static/js/fix_airport_codes.js?v=1" defer></script>
+</body>
+</html>

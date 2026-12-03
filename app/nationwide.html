@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nationwide sheet · SF Car Database</title>
-  <link rel="stylesheet" href="/app/static/css/app.css?v=2">
-  <script src="/app/static/js/common.js?v=2" defer></script>
+  <link rel="stylesheet" href="/app/static/css/app.css?v=15">
+  <script src="/app/static/js/common.js?v=4" defer></script>
 </head>
 <body>
   <header id="topbar" class="topbar"></header>
-  <main class="narrow">
+  <main class="full">
+    <div class="narrow-col">
     <div class="page-head">
       <h1>Nationwide sheet</h1>
       <p>Upload the in-service inventory export. The nationwide sheet downloads and its cars are saved to the database at the same time: new VINs are added and existing ones updated. Duplicate VINs are skipped, and airport codes that aren't in the map are logged to <code>airport_codes_to_update.csv</code>.</p>
@@ -30,6 +31,41 @@
       <div class="status" role="status"></div>
     </form>
 
+    <form class="card" id="compare-form" novalidate>
+      <h2>Compare with the latest Nationwide sheet</h2>
+      <p class="sub">Avis inventory export (.csv or .xlsx). Lists the latest Nationwide sheet's cars that aren't in the file, and downloads a Nationwide sheet of the file's VINs using the details in the database. Nothing from the file is saved to the database.</p>
+      <label class="dropzone" data-label="the inventory export">
+        <input type="file" name="file" accept=".csv,.xlsx" required>
+        <span class="dz-icon"></span>
+        <span class="dz-text">
+          <span class="dz-title">Drop the inventory export here</span>
+          <span class="dz-hint">or click to browse · .csv or .xlsx</span>
+        </span>
+      </label>
+      <div class="actions"><button class="btn" type="submit"><span class="spinner"></span><span class="label">Compare and generate sheet</span></button></div>
+      <div class="status" role="status"></div>
+    </form>
+    </div>
+
+    <section id="missing" class="missing" aria-labelledby="missing-title" hidden>
+      <div class="toolbar">
+        <div>
+          <h2 id="missing-title">Not in the uploaded file</h2>
+          <p class="muted" id="missing-info"></p>
+        </div>
+        <div class="missing-actions">
+          <button class="btn secondary" id="missing-export" type="button" title="Download the table as it's shown, as a .csv file">Export CSV</button>
+          <button class="btn secondary toggle" id="pivot-toggle" type="button" aria-pressed="false" title="Show how many of each Make and Model are in this table">Pivot table</button>
+        </div>
+      </div>
+      <label class="check" id="years-label" hidden><input type="checkbox" id="separate-years"> Separate Years</label>
+      <p class="unknown-codes" id="unknown-codes" role="alert" hidden>Unknown airport codes present.</p>
+      <div class="table-wrap missing-wrap">
+        <table id="missing-table"><thead></thead><tbody></tbody></table>
+      </div>
+    </section>
   </main>
+
+  <script src="/app/static/js/nationwide.js?v=4" defer></script>
 </body>
 </html>

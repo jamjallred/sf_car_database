@@ -54,6 +54,118 @@ func (q *Queries) LatestImport(ctx context.Context) (LatestImportRow, error) {
 	return i, err
 }
 
+const listBatches = `-- name: ListBatches :many
+SELECT i.id, i.created_at, count(c.vin)::int AS cars
+FROM nationwide_imports i
+JOIN cars c ON c.last_import_id = i.id
+GROUP BY i.id
+ORDER BY i.id DESC
+`
+
+type ListBatchesRow struct {
+	ID        int64
+	CreatedAt pgtype.Timestamp
+	Cars      int32
+}
+
+// Each car belongs to the batch of the latest nationwide import it was on.
+// Imports that are nobody's latest (a sheet saved again) have no batch.
+func (q *Queries) ListBatches(ctx context.Context) ([]ListBatchesRow, error) {
+	rows, err := q.db.Query(ctx, listBatches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchesRow
+	for rows.Next() {
+		var i ListBatchesRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.Cars); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnmappedCodes = `-- name: ListUnmappedCodes :many
+SELECT airport_code,
+       coalesce((array_agg(fields->>'Rental Zone Desc' ORDER BY last_seen DESC))[1], '')::text AS zone,
+       coalesce((array_agg(fields->>'District Desc' ORDER BY last_seen DESC))[1], '')::text AS district,
+       coalesce((array_agg(fields->>'Rental Desc' ORDER BY last_seen DESC))[1], '')::text AS rental,
+       count(*)::int AS cars
+FROM unmapped_cars
+GROUP BY airport_code
+ORDER BY cars DESC, airport_code
+`
+
+type ListUnmappedCodesRow struct {
+	AirportCode string
+	Zone        string
+	District    string
+	Rental      string
+	Cars        int32
+}
+
+// One row per airport code in unmapped_cars, with the descriptions from its
+// most recently seen car and how many cars are at it.
+func (q *Queries) ListUnmappedCodes(ctx context.Context) ([]ListUnmappedCodesRow, error) {
+	rows, err := q.db.Query(ctx, listUnmappedCodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnmappedCodesRow
+	for rows.Next() {
+		var i ListUnmappedCodesRow
+		if err := rows.Scan(
+			&i.AirportCode,
+			&i.Zone,
+			&i.District,
+			&i.Rental,
+			&i.Cars,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unknownCodeVins = `-- name: UnknownCodeVins :many
+SELECT u.vin FROM unmapped_cars u
+LEFT JOIN cars c ON c.vin = u.vin
+WHERE u.vin = ANY($1::text[])
+  AND (c.last_import_id IS NULL OR c.last_import_id < u.import_id)
+`
+
+// The given VINs whose most recent import had them at an airport code that
+// isn't in the map. A car imported normally since then isn't included.
+func (q *Queries) UnknownCodeVins(ctx context.Context, vins []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, unknownCodeVins, vins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var vin string
+		if err := rows.Scan(&vin); err != nil {
+			return nil, err
+		}
+		items = append(items, vin)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertUnmappedCar = `-- name: UpsertUnmappedCar :exec
 INSERT INTO unmapped_cars (vin, airport_code, fields, raw, import_id, first_seen, last_seen)
 VALUES ($1, $2, $3, $4, $5, $6, $6)
@@ -85,4 +197,34 @@ func (q *Queries) UpsertUnmappedCar(ctx context.Context, arg UpsertUnmappedCarPa
 		arg.FirstSeen,
 	)
 	return err
+}
+
+const vinBatches = `-- name: VinBatches :many
+SELECT vin, last_import_id FROM cars WHERE vin = ANY($1::text[])
+`
+
+type VinBatchesRow struct {
+	Vin          string
+	LastImportID *int64
+}
+
+// The batch (latest import) of each given VIN that's in the cars table.
+func (q *Queries) VinBatches(ctx context.Context, vins []string) ([]VinBatchesRow, error) {
+	rows, err := q.db.Query(ctx, vinBatches, vins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VinBatchesRow
+	for rows.Next() {
+		var i VinBatchesRow
+		if err := rows.Scan(&i.Vin, &i.LastImportID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

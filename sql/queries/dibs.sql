@@ -20,9 +20,9 @@ VALUES ($1, $2, $3, $4, $5);
 SELECT vin FROM cars WHERE vin = ANY(sqlc.arg('vins')::text[]);
 
 -- name: ListDibbedCars :many
--- Cars with at least one active dibs, limited to one nationwide import when
--- import_id is given.
+-- Cars with at least one active dibs, limited to the batches (cars whose
+-- latest nationwide import is one of import_ids) when import_ids is given.
 SELECT c.* FROM cars c
-WHERE (sqlc.narg('import_id')::bigint IS NULL OR c.last_import_id = sqlc.narg('import_id')::bigint)
+WHERE (sqlc.narg('import_ids')::bigint[] IS NULL OR c.last_import_id = ANY(sqlc.narg('import_ids')::bigint[]))
   AND EXISTS (SELECT 1 FROM car_dibs d WHERE d.vin = c.vin)
 ORDER BY c.state, c.city, c.year, c.make, c.model, c.vin;

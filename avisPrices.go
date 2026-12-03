@@ -32,7 +32,9 @@ import (
 const (
 	avisInventoryPage = "/used-inventory/index.htm"
 	avisInventoryAPI  = "/api/widget/ws-inv-data/getInventory"
-	avisMaxPages      = 400 // safety stop (~19,000 cars at 48 per page)
+	avisRetryWait     = 30 * time.Second // shortest wait before retrying a failed page
+	avisBusyWait      = 2 * time.Minute  // the same after a 429 or 503
+	avisMaxPages      = 400              // safety stop (~19,000 cars at 48 per page)
 )
 
 // Used when the page id can't be read from the inventory page.
@@ -269,10 +271,12 @@ func (c *avisClient) fetchPageWithRetry(ctx context.Context, pageID string, star
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			wait := delay * 5
+			// Back off well beyond the normal pause: at least 30s, or 2 minutes
+			// when the site says it's busy.
+			wait := max(delay*5, avisRetryWait)
 			var se *statusError
 			if errors.As(lastErr, &se) && (se.code == http.StatusTooManyRequests || se.code == http.StatusServiceUnavailable) {
-				wait = delay * 20
+				wait = max(delay*20, avisBusyWait)
 			}
 			if err := c.sleep(ctx, wait); err != nil {
 				return avisPage{}, err

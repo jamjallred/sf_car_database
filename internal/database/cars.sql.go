@@ -21,7 +21,7 @@ WHERE ($1::text IS NULL
   AND ($2::text[] IS NULL OR state = ANY($2::text[]))
   AND ($3::text[] IS NULL OR (state || '|' || city) = ANY($3::text[]))
   AND ($4::text[] IS NULL OR vin = ANY($4::text[]))
-  AND ($5::bigint IS NULL OR last_import_id = $5::bigint)
+  AND ($5::bigint[] IS NULL OR last_import_id = ANY($5::bigint[]))
   AND (NOT $6::boolean
        OR EXISTS (SELECT 1 FROM car_dibs d WHERE d.vin = cars.vin)
        OR EXISTS (SELECT 1 FROM car_second_wave w WHERE w.vin = cars.vin)
@@ -29,12 +29,12 @@ WHERE ($1::text IS NULL
 `
 
 type CountCarsParams struct {
-	Search   *string
-	States   []string
-	Places   []string
-	Vins     []string
-	ImportID *int64
-	Marked   bool
+	Search    *string
+	States    []string
+	Places    []string
+	Vins      []string
+	ImportIds []int64
+	Marked    bool
 }
 
 func (q *Queries) CountCars(ctx context.Context, arg CountCarsParams) (int64, error) {
@@ -43,7 +43,7 @@ func (q *Queries) CountCars(ctx context.Context, arg CountCarsParams) (int64, er
 		arg.States,
 		arg.Places,
 		arg.Vins,
-		arg.ImportID,
+		arg.ImportIds,
 		arg.Marked,
 	)
 	var count int64
@@ -216,7 +216,7 @@ WHERE ($1::text IS NULL
   AND ($2::text[] IS NULL OR state = ANY($2::text[]))
   AND ($3::text[] IS NULL OR (state || '|' || city) = ANY($3::text[]))
   AND ($4::text[] IS NULL OR vin = ANY($4::text[]))
-  AND ($5::bigint IS NULL OR last_import_id = $5::bigint)
+  AND ($5::bigint[] IS NULL OR last_import_id = ANY($5::bigint[]))
   AND (NOT $6::boolean
        OR EXISTS (SELECT 1 FROM car_dibs d WHERE d.vin = cars.vin)
        OR EXISTS (SELECT 1 FROM car_second_wave w WHERE w.vin = cars.vin)
@@ -226,14 +226,14 @@ LIMIT $8 OFFSET $7
 `
 
 type SearchCarsParams struct {
-	Search   *string
-	States   []string
-	Places   []string
-	Vins     []string
-	ImportID *int64
-	Marked   bool
-	Off      int32
-	Lim      int32
+	Search    *string
+	States    []string
+	Places    []string
+	Vins      []string
+	ImportIds []int64
+	Marked    bool
+	Off       int32
+	Lim       int32
 }
 
 func (q *Queries) SearchCars(ctx context.Context, arg SearchCarsParams) ([]Car, error) {
@@ -242,7 +242,7 @@ func (q *Queries) SearchCars(ctx context.Context, arg SearchCarsParams) ([]Car, 
 		arg.States,
 		arg.Places,
 		arg.Vins,
-		arg.ImportID,
+		arg.ImportIds,
 		arg.Marked,
 		arg.Off,
 		arg.Lim,

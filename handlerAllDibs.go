@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 	_ "time/tzdata" // so ?tz= works even without the system zone database
 
@@ -16,22 +17,21 @@ type allDibsJSON struct {
 	DibsNames []string    `json:"dibsNames"`
 	WaveName  string      `json:"waveName"`
 	Latest    *importJSON `json:"latest,omitempty"` // nil: no import yet, so every car counts
+	Batches   []int64     `json:"batches"`          // the batches included; null: every car
 }
 
-// dibbedCars returns the cars on the latest nationwide sheet that have at
-// least one active dibs, with their dibs and notes.
-func (cfg *apiConfig) dibbedCars(ctx context.Context) (allDibsJSON, error) {
+// dibbedCars returns the cars of the batches asked for in qs (see
+// selectedBatches) that have at least one active dibs, with their dibs and
+// notes.
+func (cfg *apiConfig) dibbedCars(ctx context.Context, qs url.Values) (allDibsJSON, error) {
 	out := allDibsJSON{Cars: []carJSON{}, DibsNames: dibsNames, WaveName: waveName}
 	latest, err := cfg.latestImport(ctx)
 	if err != nil {
 		return out, err
 	}
 	out.Latest = latest
-	var importID *int64
-	if latest != nil {
-		importID = &latest.ID
-	}
-	cars, err := cfg.dbQueries.ListDibbedCars(ctx, importID)
+	out.Batches = selectedBatches(qs, latest)
+	cars, err := cfg.dbQueries.ListDibbedCars(ctx, out.Batches)
 	if err != nil {
 		return out, err
 	}
@@ -59,10 +59,10 @@ func (cfg *apiConfig) dibbedCars(ctx context.Context) (allDibsJSON, error) {
 	return out, nil
 }
 
-// GET /api/dibs/all — every car on the latest nationwide sheet with an
-// active dibs, in the same shape as /api/cars.
+// GET /api/dibs/all?batch=15&batch=11 — every car of those batches (the latest
+// sheet's by default) with an active dibs, in the same shape as /api/cars.
 func (cfg *apiConfig) handlerAllDibs(w http.ResponseWriter, r *http.Request) {
-	res, err := cfg.dibbedCars(r.Context())
+	res, err := cfg.dibbedCars(r.Context(), r.URL.Query())
 	if err != nil {
 		respondErr(w, r, err, "could not load dibs")
 		return
@@ -70,7 +70,7 @@ func (cfg *apiConfig) handlerAllDibs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// GET /api/dibs/all.xlsx?tz=America/Chicago — the same cars as a workbook:
+// GET /api/dibs/all.xlsx?tz=America/Chicago&batch=15 — the same cars as a workbook:
 // the nationwide sheet's columns, then each person's dibs (TRUE/FALSE, with
 // claimed cells coloured by order) and notes. tz sets the date in the filename.
 func (cfg *apiConfig) handlerAllDibsXLSX(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func (cfg *apiConfig) handlerAllDibsXLSX(w http.ResponseWriter, r *http.Request)
 			loc = l
 		}
 	}
-	res, err := cfg.dibbedCars(r.Context())
+	res, err := cfg.dibbedCars(r.Context(), r.URL.Query())
 	if err != nil {
 		respondErr(w, r, err, "could not load dibs")
 		return

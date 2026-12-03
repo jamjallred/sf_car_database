@@ -71,7 +71,7 @@ func main() {
 		avis: newAvisClient(
 			envOr("AVIS_BASE_URL", "https://www.aviscarsales.com"),
 			envOr("AVIS_USER_AGENT", "SoonerFleet-PriceCheck/1.0"),
-			durationEnv("AVIS_REQUEST_DELAY", 6*time.Second),
+			durationEnv("AVIS_REQUEST_DELAY", 3*time.Second),
 			durationEnv("AVIS_CACHE_TTL", 6*time.Hour),
 		),
 	}
@@ -129,12 +129,14 @@ func (cfg *apiConfig) routes() http.Handler {
 	mux.HandleFunc("GET /app/generate_grounded", page("generate_grounded.html"))
 	mux.HandleFunc("GET /app/generate_final_report", page("generate_final_report.html"))
 	mux.HandleFunc("GET /app/price_check", page("price_check.html"))
+	mux.HandleFunc("GET /app/fix_airport_codes", page("fix_airport_codes.html"))
 	mux.Handle("GET /app/static/", noCache(http.StripPrefix("/app/static/", http.FileServer(http.Dir("./app")))))
 
 	// API
 	mux.HandleFunc("GET /healthz", cfg.handlerHealth)
 	mux.HandleFunc("GET /api/team", cfg.handlerTeam)
 	mux.HandleFunc("GET /api/cars", cfg.handlerSearchCars)
+	mux.HandleFunc("GET /api/batches", cfg.handlerBatches)
 	mux.HandleFunc("GET /api/cars/states", cfg.handlerListStates)
 	mux.HandleFunc("GET /api/cars/cities", cfg.handlerListCities)
 	mux.HandleFunc("POST /api/dibs", cfg.handlerDibs)
@@ -142,10 +144,13 @@ func (cfg *apiConfig) routes() http.Handler {
 	mux.HandleFunc("GET /api/dibs/all.xlsx", cfg.handlerAllDibsXLSX)
 	mux.HandleFunc("POST /api/notes", cfg.handlerNotes)
 	mux.HandleFunc("POST /api/create_sheet", cfg.handlerCreateSheet)
+	mux.HandleFunc("POST /api/nationwide/compare", cfg.handlerNationwideCompare)
 	mux.HandleFunc("POST /api/generate_grounded", cfg.handlerGenerateGrounded)
 	mux.HandleFunc("POST /api/generate_final_report", cfg.handlerGenerateFinalReport)
 	mux.HandleFunc("POST /api/saveToDB", cfg.handlerSaveToDB)
 	mux.HandleFunc("POST /api/updateAirportCodes", cfg.handlerUpdateAirportCodes)
+	mux.HandleFunc("GET /api/airport_codes/unmapped", cfg.handlerUnmappedCodes)
+	mux.HandleFunc("POST /api/airport_codes", cfg.handlerSaveAirportCodes)
 	mux.HandleFunc("POST /api/price_check/upload", cfg.handlerPriceCheckUpload)
 	mux.HandleFunc("GET /api/avis/status", cfg.handlerAvisStatus)
 	mux.HandleFunc("POST /api/avis/refresh", cfg.handlerAvisRefresh)

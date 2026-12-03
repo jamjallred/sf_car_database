@@ -48,9 +48,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const saveBtn = $("dibs-save"), discardBtn = $("dibs-discard"), pendingNote = $("pending-note");
   const notesState = $("notes-state"), notesUndo = $("notes-undo"), rangeHint = $("range-hint");
   const resetBtn = $("reset-filters");
-  const includeOld = $("include-old"), includeOldLabel = $("include-old-label");
   const viewAllBtn = $("view-all-dibs");
-  // View All Dibs: only the latest sheet's cars with a dibs, a 2nd Wave tick or a note.
+  // View All Dibs: only the picked sheets' cars with a dibs, a 2nd Wave tick or a note.
   const markedOn = () => viewAllBtn.getAttribute("aria-pressed") === "true";
   const setMarked = (on) => {
     viewAllBtn.setAttribute("aria-pressed", on ? "true" : "false");
@@ -62,7 +61,6 @@ document.addEventListener("DOMContentLoaded", () => {
   let offset = 0, total = 0, rows = [], sort = { key: null, dir: 1 }, reqId = 0;
   let dibsNames = null; // from the server, e.g. ["Mike", "Stan", "Jaxon", "Gregg"]
   let latestImport = null; // {id, at, cars}: the most recent nationwide sheet saved
-  let scope = "latest"; // "latest": only that sheet's cars; "all": older cars too
   let byVIN = new Map(); // vin → car on the current page
   let view = []; // rows in display order
   let idxOf = new Map(); // vin → index in view
@@ -104,177 +102,14 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  // ---------- searchable multi-select dropdowns (States, Cities) ----------
-  // A button that opens a panel with a search box and a ticked list. Nothing
-  // ticked means "all". Arrow keys move through the list, Enter or Space
-  // ticks, Esc closes. onChange runs after every tick.
-
-  function multiSelect(root, { noun, plural, onChange }) {
-    root.classList.add("ms");
-    root.innerHTML = `
-      <button type="button" class="ms-btn" aria-haspopup="listbox" aria-expanded="false">
-        <span class="ms-text"></span><span class="ms-caret" aria-hidden="true">▾</span>
-      </button>
-      <div class="ms-panel" hidden>
-        <input type="search" class="ms-search" autocomplete="off" spellcheck="false">
-        <div class="ms-list" role="listbox" aria-multiselectable="true"></div>
-        <div class="ms-foot"><span class="ms-count"></span><button type="button" class="link-btn ms-clear">Clear</button></div>
-      </div>`;
-    const btn = root.querySelector(".ms-btn"), text = root.querySelector(".ms-text");
-    const panel = root.querySelector(".ms-panel"), search = root.querySelector(".ms-search");
-    const list = root.querySelector(".ms-list"), countEl = root.querySelector(".ms-count");
-    const clearBtn = root.querySelector(".ms-clear");
-    search.placeholder = `Search ${plural}…`;
-    search.setAttribute("aria-label", `Search ${plural}`);
-    btn.title = `Filter by ${noun}: tick one or more`;
-
-    let options = []; // {value, label, hint}
-    const selected = new Set();
-    let shownOpts = [], active = -1;
-
-    function updateButton() {
-      const labels = options.filter((o) => selected.has(o.value)).map((o) => o.short || o.label);
-      text.textContent = !labels.length ? `All ${plural}`
-        : labels.length <= 2 ? labels.join(", ") : `${labels.slice(0, 2).join(", ")} +${labels.length - 2}`;
-      root.classList.toggle("has-value", labels.length > 0);
-      btn.title = labels.length ? `${labels.length} ${labels.length === 1 ? noun : plural}: ${labels.join(", ")}` : `Filter by ${noun}: tick one or more`;
-      countEl.textContent = labels.length ? `${labels.length} selected` : `${options.length.toLocaleString()} ${plural}`;
-      clearBtn.disabled = !labels.length;
-    }
-
-    function renderList() {
-      const term = search.value.trim().toLowerCase();
-      shownOpts = term ? options.filter((o) => (o.label + " " + (o.hint || "")).toLowerCase().includes(term)) : options;
-      const frag = document.createDocumentFragment();
-      shownOpts.forEach((o, i) => {
-        const row = frag.appendChild(document.createElement("label"));
-        row.className = "ms-opt";
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", String(selected.has(o.value)));
-        row.dataset.i = i;
-        const box = row.appendChild(document.createElement("input"));
-        box.type = "checkbox";
-        box.tabIndex = -1;
-        box.checked = selected.has(o.value);
-        row.appendChild(document.createElement("span")).textContent = o.label;
-        if (o.hint) {
-          const h = row.appendChild(document.createElement("span"));
-          h.className = "ms-hint";
-          h.textContent = o.hint;
-        }
-      });
-      if (!shownOpts.length) {
-        const none = frag.appendChild(document.createElement("div"));
-        none.className = "ms-empty";
-        none.textContent = options.length ? `No ${plural} match "${search.value.trim()}"` : `No ${plural} to choose from`;
-      }
-      list.replaceChildren(frag);
-      setActive(shownOpts.length ? Math.min(Math.max(active, 0), shownOpts.length - 1) : -1);
-    }
-
-    function setActive(i) {
-      list.querySelector(".ms-opt.active")?.classList.remove("active");
-      active = i;
-      const row = list.children[i];
-      if (row?.classList.contains("ms-opt")) {
-        row.classList.add("active");
-        row.scrollIntoView({ block: "nearest" });
-      }
-    }
-
-    function toggle(i) {
-      const o = shownOpts[i];
-      if (!o) return;
-      if (selected.has(o.value)) selected.delete(o.value);
-      else selected.add(o.value);
-      const row = list.children[i];
-      row.querySelector("input").checked = selected.has(o.value);
-      row.setAttribute("aria-selected", String(selected.has(o.value)));
-      updateButton();
-      onChange();
-    }
-
-    function setOpen(open) {
-      if (open === !panel.hidden) return;
-      panel.hidden = !open;
-      btn.setAttribute("aria-expanded", String(open));
-      if (open) {
-        search.value = "";
-        active = 0;
-        renderList();
-        search.focus();
-      }
-    }
-
-    btn.addEventListener("click", () => setOpen(panel.hidden));
-    search.addEventListener("input", () => { active = 0; renderList(); });
-    list.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the search box
-    list.addEventListener("click", (e) => {
-      const row = e.target.closest(".ms-opt");
-      if (!row) return;
-      e.preventDefault(); // we toggle the box ourselves
-      setActive(Number(row.dataset.i));
-      toggle(Number(row.dataset.i));
-    });
-    root.addEventListener("keydown", (e) => {
-      if (panel.hidden) {
-        if (e.key === "ArrowDown" && e.target === btn) { e.preventDefault(); setOpen(true); }
-        return;
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        if (shownOpts.length) setActive((active + (e.key === "ArrowDown" ? 1 : shownOpts.length - 1)) % shownOpts.length);
-      } else if (e.key === "Enter" || (e.key === " " && e.target !== search)) {
-        e.preventDefault();
-        toggle(active);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setOpen(false);
-        btn.focus();
-      } else if (e.key === "Tab") {
-        setOpen(false);
-      }
-    });
-    clearBtn.addEventListener("click", () => {
-      if (!selected.size) return;
-      selected.clear();
-      renderList();
-      updateButton();
-      onChange();
-      search.focus();
-    });
-    document.addEventListener("mousedown", (e) => {
-      if (!panel.hidden && !root.contains(e.target)) setOpen(false);
-    });
-
-    updateButton();
-    return {
-      get values() { return options.filter((o) => selected.has(o.value)).map((o) => o.value); },
-      // Replaces the choices; ticked values that are no longer offered are dropped.
-      setOptions(opts) {
-        options = opts;
-        const offered = new Set(opts.map((o) => o.value));
-        for (const v of [...selected]) if (!offered.has(v)) selected.delete(v);
-        if (!panel.hidden) renderList();
-        updateButton();
-      },
-      setValues(vals) {
-        selected.clear();
-        const offered = new Set(options.map((o) => o.value));
-        for (const v of vals || []) if (offered.has(v)) selected.add(v);
-        if (!panel.hidden) renderList();
-        updateButton();
-      },
-    };
-  }
+  const multiSelect = SF.multiSelect; // States, Cities (common.js)
 
   // ---------- filters ----------
   // Saved for this browser tab after a short pause in typing (and straight
   // away when the page unloads), so a refresh shows the same cars. A link with
   // ?q=/state=/limit= overrides the saved search, state and page size.
 
-  const DEFAULTS = { q: "", states: [], cities: [], limit: "all", offset: 0, vins: "", old: false, marked: false, sort: { key: null, dir: 1 } };
+  const DEFAULTS = { q: "", states: [], cities: [], limit: "all", offset: 0, vins: "", marked: false, sort: { key: null, dir: 1 } };
 
   function loadFilters() {
     let saved = {};
@@ -288,7 +123,7 @@ document.addEventListener("DOMContentLoaded", () => {
       f.cities = params.getAll("city").filter(Boolean);
       f.limit = params.get("limit") || "all";
       f.offset = Number(params.get("offset")) || 0;
-      f.old = params.get("scope") === "all";
+      f.allSheets = params.get("scope") === "all"; // a link from before the sheet menu
       f.marked = params.get("marked") === "1";
     }
     return f;
@@ -301,7 +136,6 @@ document.addEventListener("DOMContentLoaded", () => {
     for (const st of stateFilter.values) p.append("state", st);
     for (const c of cityFilter.values) p.append("city", c);
     p.set("limit", limitSel.value);
-    if (includeOld.checked) p.set("scope", "all");
     if (markedOn()) p.set("marked", "1");
     if (offset && limitSel.value !== "all") p.set("offset", offset);
     return p;
@@ -313,15 +147,19 @@ document.addEventListener("DOMContentLoaded", () => {
     history.replaceState(null, "", "?" + filterParams().toString());
     const f = {
       q: q.value, states: stateFilter.values, cities: cityFilter.values,
-      limit: limitSel.value, offset, vins: vinBox.value, old: includeOld.checked, marked: markedOn(), sort,
+      limit: limitSel.value, offset, vins: vinBox.value, marked: markedOn(), sort,
     };
     try { sessionStorage.setItem(FILTERS_KEY, JSON.stringify(f)); } catch { /* private mode */ }
     resetBtn.disabled = !q.value.trim() && !stateFilter.values.length && !cityFilter.values.length && limitSel.value === DEFAULTS.limit &&
-      !vinBox.value.trim() && !sort.key && !includeOld.checked && !markedOn();
+      !vinBox.value.trim() && !sort.key && batchFilter.isDefault && !markedOn();
   }
   const saveFilters = debounced(saveFiltersNow, 400);
 
   const initial = loadFilters();
+
+  // Which nationwide sheets' cars to show (common.js): kept in this browser
+  // for 24 hours, not in the URL or the saved filters.
+  const batchFilter = SF.batchPicker($("batch-filter"), { page: "inventory", onChange: () => { saveFilters(); filtersSoon(); } });
 
   // States and Cities: ticking states narrows the city list to those states
   // (cities ticked in other states are dropped); with no state ticked, every
@@ -344,7 +182,6 @@ document.addEventListener("DOMContentLoaded", () => {
   limitSel.value = initial.limit;
   if (!limitSel.value) limitSel.value = DEFAULTS.limit;
   offset = initial.offset;
-  includeOld.checked = !!initial.old;
   setMarked(!!initial.marked);
   vinBox.value = initial.vins;
   if (initial.sort && initial.sort.key && (COLUMNS.some((c) => c.key === initial.sort.key) || initial.sort.key.startsWith("dib:"))) sort = initial.sort;
@@ -1008,16 +845,14 @@ document.addEventListener("DOMContentLoaded", () => {
     updatePending();
   }
 
-  // "4,266 cars on the Nov 18, 2:31 PM nationwide sheet", or for a search or
-  // "Include older cars", how many of the matches are older (grey) ones.
+  // "4,266 cars on the Nov 18, 2:31 PM nationwide sheet", or with older
+  // sheets picked, how many of them are older (grey) ones.
   function countText() {
     const n = `${total.toLocaleString()} car${total === 1 ? "" : "s"}`;
     if (!latestImport) return n;
-    const when = new Date(latestImport.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    if (markedOn()) return `${n} with dibs, 2nd Wave or notes on the ${when} nationwide sheet`;
-    if (scope === "latest") return `${n} on the ${when} nationwide sheet`;
+    const where = `${markedOn() ? " with dibs, 2nd Wave or notes" : ""} from ${batchFilter.phrase}`.replace(" from the ", " on the ");
     const old = rows.reduce((k, c) => k + (c.inLatest ? 0 : 1), 0);
-    return old ? `${n} (${old.toLocaleString()} older, in grey)` : n;
+    return n + where + (old ? ` (${old.toLocaleString()} older, in grey)` : "");
   }
 
   // Index of the car a cell belongs to, in view.
@@ -2138,7 +1973,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const td = body.appendChild(document.createElement("tr")).appendChild(document.createElement("td"));
       td.className = "empty";
       td.colSpan = pCols.length + 1;
-      td.textContent = "Nobody has dibs on a car from the latest nationwide sheet yet.";
+      td.textContent = "Nobody has dibs on a car from the sheets picked yet.";
     }
     pBody.replaceChildren(body);
     paintPopupSel();
@@ -2296,7 +2131,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderPopupRows();
     const n = res.cars.length;
     let sub = `${n.toLocaleString()} car${n === 1 ? "" : "s"} with dibs`;
-    sub += res.latest ? ` on the ${new Date(res.latest.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} nationwide sheet` : "";
+    sub += res.latest ? ` from ${batchFilter.phrase}`.replace(" from the ", " on the ") : "";
     dibsDlgSub.textContent = sub + ".";
     dibsExport.disabled = !n;
   }
@@ -2315,7 +2150,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!dibsDlg.open) dibsDlg.showModal();
     pWrap.scrollTo(0, 0);
     try {
-      const res = await SF.fetchJSON("/api/dibs/all");
+      const res = await SF.fetchJSON("/api/dibs/all?" + batchFilter.addParams(new URLSearchParams()));
       if (id !== dibsDlgReq || !dibsDlg.open) return;
       renderAllDibs(res);
     } catch (err) {
@@ -2340,7 +2175,7 @@ document.addEventListener("DOMContentLoaded", () => {
     SF.setBusy(dibsExport, true, "Exporting…");
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-      const resp = await fetch("/api/dibs/all.xlsx?tz=" + encodeURIComponent(tz));
+      const resp = await fetch("/api/dibs/all.xlsx?" + batchFilter.addParams(new URLSearchParams({ tz })));
       if (!resp.ok) throw new Error(await SF.errorMessage(resp));
       SF.download(await resp.blob(), SF.filenameFrom(resp, "all_dibs.xlsx"));
       SF.setStatus(dibsDlgStatus, "", "");
@@ -2353,7 +2188,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ---------- loading ----------
 
-  function updateVinSummary(vins, notFound) {
+  function updateVinSummary(vins, notFound, notSelected) {
     vinBadge.hidden = !vins.length;
     vinBadge.textContent = vins.length ? `${vins.length.toLocaleString()} VIN${vins.length === 1 ? "" : "s"}` : "";
     if (!vins.length) {
@@ -2362,10 +2197,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const found = vins.length - notFound.length;
     let text = `${found.toLocaleString()} of ${vins.length.toLocaleString()} pasted VINs are in the database.`;
-    if (notFound.length) {
-      const shown = notFound.slice(0, 15).join(", ");
-      text += ` Not found: ${shown}${notFound.length > 15 ? `, and ${notFound.length - 15} more` : ""}.`;
-    }
+    const list = (vs) => vs.slice(0, 15).join(", ") + (vs.length > 15 ? `, and ${vs.length - 15} more` : "");
+    if (notFound.length) text += ` Not found: ${list(notFound)}.`;
+    if (notSelected.length) text += ` On sheets that aren't picked, so not shown: ${list(notSelected)}.`;
     vinSummary.textContent = text;
   }
 
@@ -2373,7 +2207,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const id = ++reqId;
     saveFilters.cancel();
     saveFiltersNow();
-    const p = filterParams();
+    const p = batchFilter.addParams(filterParams());
     const vins = parseVINs(vinBox.value);
     if (vins.length) p.set("vins", vins.join(","));
 
@@ -2388,13 +2222,7 @@ document.addEventListener("DOMContentLoaded", () => {
       byVIN = new Map(rows.map((c) => [c.vin, c]));
       total = page.total;
       latestImport = page.latest || null;
-      scope = page.scope;
-      // A search covers every car anyway, so the checkbox has nothing to add;
-      // View All Dibs only ever shows the latest sheet's cars.
-      const searching = !!(q.value.trim() || vins.length);
-      includeOld.disabled = searching || !latestImport || markedOn();
-      includeOldLabel.classList.toggle("disabled", includeOld.disabled);
-      updateVinSummary(vins, page.notFound || []);
+      updateVinSummary(vins, page.notFound || [], page.notSelected || []);
       if (status.classList.contains("err")) SF.setStatus(status, "", "");
       wrap.scrollTop = 0;
       renderAll();
@@ -2413,28 +2241,28 @@ document.addEventListener("DOMContentLoaded", () => {
   vinBox.addEventListener("input", () => { saveFilters(); vinsSoon(); });
   $("vins-clear").addEventListener("click", () => { vinBox.value = ""; reload(); vinBox.focus(); });
 
-  // Back to the full inventory: no VINs, no search, all states, all cars,
-  // nationwide-sheet order. Unsaved dibs ticks are kept.
+  // Back to the full inventory: no VINs, no search, all states, the latest
+  // sheet's cars, nationwide-sheet order. Unsaved dibs ticks are kept.
   resetBtn.addEventListener("click", () => {
     q.value = DEFAULTS.q;
     stateFilter.setValues([]);
     updateCityOptions();
     cityFilter.setValues([]);
     limitSel.value = DEFAULTS.limit;
-    includeOld.checked = DEFAULTS.old;
+    batchFilter.reset();
     setMarked(DEFAULTS.marked);
     vinBox.value = DEFAULTS.vins;
     sort = { ...DEFAULTS.sort };
     reload();
   });
-  includeOld.addEventListener("change", reload);
   viewAllBtn.addEventListener("click", () => { setMarked(!markedOn()); reload(); });
   limitSel.addEventListener("change", reload);
   prev.addEventListener("click", () => { offset = Math.max(0, offset - Number(limitSel.value)); load(); });
   next.addEventListener("click", () => { offset += Number(limitSel.value); load(); });
 
-  Promise.allSettled([SF.fetchJSON("/api/cars/states"), SF.fetchJSON("/api/cars/cities")])
+  Promise.allSettled([SF.fetchJSON("/api/cars/states"), SF.fetchJSON("/api/cars/cities"), batchFilter.ready])
     .then(([st, ct]) => {
+      if (initial.allSheets) batchFilter.selectAll();
       // If a list doesn't load, its filter just stays at "All …".
       if (st.status === "fulfilled") stateFilter.setOptions(st.value.states.map((v) => ({ value: v, label: v })));
       if (ct.status === "fulfilled") allCities = ct.value.cities;

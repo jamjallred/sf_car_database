@@ -45,7 +45,7 @@ WHERE (sqlc.narg('search')::text IS NULL
   AND (sqlc.narg('states')::text[] IS NULL OR state = ANY(sqlc.narg('states')::text[]))
   AND (sqlc.narg('places')::text[] IS NULL OR (state || '|' || city) = ANY(sqlc.narg('places')::text[]))
   AND (sqlc.narg('vins')::text[] IS NULL OR vin = ANY(sqlc.narg('vins')::text[]))
-  AND (sqlc.narg('import_id')::bigint IS NULL OR last_import_id = sqlc.narg('import_id')::bigint)
+  AND (sqlc.narg('import_ids')::bigint[] IS NULL OR last_import_id = ANY(sqlc.narg('import_ids')::bigint[]))
   AND (NOT sqlc.arg('marked')::boolean
        OR EXISTS (SELECT 1 FROM car_dibs d WHERE d.vin = cars.vin)
        OR EXISTS (SELECT 1 FROM car_second_wave w WHERE w.vin = cars.vin)
@@ -63,7 +63,7 @@ WHERE (sqlc.narg('search')::text IS NULL
   AND (sqlc.narg('states')::text[] IS NULL OR state = ANY(sqlc.narg('states')::text[]))
   AND (sqlc.narg('places')::text[] IS NULL OR (state || '|' || city) = ANY(sqlc.narg('places')::text[]))
   AND (sqlc.narg('vins')::text[] IS NULL OR vin = ANY(sqlc.narg('vins')::text[]))
-  AND (sqlc.narg('import_id')::bigint IS NULL OR last_import_id = sqlc.narg('import_id')::bigint)
+  AND (sqlc.narg('import_ids')::bigint[] IS NULL OR last_import_id = ANY(sqlc.narg('import_ids')::bigint[]))
   AND (NOT sqlc.arg('marked')::boolean
        OR EXISTS (SELECT 1 FROM car_dibs d WHERE d.vin = cars.vin)
        OR EXISTS (SELECT 1 FROM car_second_wave w WHERE w.vin = cars.vin)
