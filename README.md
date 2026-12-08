@@ -20,7 +20,9 @@ Internal Go web app for building inventory spreadsheets and browsing the car dat
 | --- | --- | --- |
 | `POST` | `/api/generate_grounded` | multipart `file` (.csv) |
 | `POST` | `/api/create_sheet` | multipart `file` (.xlsx) or raw body → the nationwide sheet, also upserted into `cars`; `X-Sheet-Summary` header on the response, plus `X-Save-Error` if the database save failed |
-| `POST` | `/api/nationwide/compare` | multipart `file` (.csv or .xlsx) → `{latest, duplicates, noVin, missing, pivot, unknownCodes, sheet: {name, rows, data}}` (`data` is the .xlsx in base64) |
+| `POST` | `/api/nationwide/compare` | multipart `file` (.csv or .xlsx), `batch` in the URL as for `/api/cars` → `{latest, duplicates, noVin, vins, batches, missing, pivot, unknownCodes}` (Show sold cars) |
+| `POST` | `/api/nationwide/unsold_sheet` | multipart `file` (.csv or .xlsx) → the unsold car list (.xlsx), `X-Sheet-Summary` header |
+| `POST` | `/api/nationwide/missing` | JSON `{vins, batch}` (`vins` from the compare; without `batch`, the latest sheet's) → `{latest, batches, missing, pivot}` |
 | `POST` | `/api/generate_final_report` | multipart `dibs` (.xlsx) + `initial` (.csv) |
 | `POST` | `/api/saveToDB` | multipart `file` (nationwide .xlsx) or raw body → `{inserted, updated, skipped}` (re-saves an existing sheet; the page no longer uses it) |
 | `POST` | `/api/updateAirportCodes` | — → `{codes}` |
@@ -67,19 +69,19 @@ Each nationwide sheet generated is saved to the database as one import (`nationw
 
 Each car belongs to the batch of the latest import it was on (`last_import_id`): the newest import's batch is every car on the latest sheet, and an older import's batch is its cars that weren't on any later sheet. An import that's nobody's latest (the same sheet saved again a few seconds later) has no batch and isn't offered. Only the latest import is known for each car, so a car can't be placed on the older sheets it was also on.
 
-The Inventory page has a sheet menu (`SF.batchPicker` in `common.js`). It starts on the latest sheet only; ticking older sheets adds their cars, shown in grey. At least one stays ticked, and **Latest only** goes back to the default. Everything on the page follows it: the table, searches, pasted VINs, View All Dibs, and the All Dibs pop-up and its export. The choice is kept in that browser (`batches.inventory`) for 24 hours after it was last changed, then goes back to the latest sheet; "latest" is kept as such, so a newer sheet takes its place. Reset filters also goes back to it, and an old link with `scope=all` ticks every sheet. Before the first import (an empty `nationwide_imports`), every car is shown.
+The Inventory page has a sheet menu (`SF.batchPicker` in `common.js`), and so does the Nationwide page's compare table, where changing it re-runs the comparison with the file's VINs without sending the file again. It starts on the latest sheet only; ticking older sheets adds their cars, shown in grey. At least one stays ticked, and **Latest only** goes back to the default. Everything on the page follows it: the table, searches, pasted VINs, View All Dibs, and the All Dibs pop-up and its export. The choice is kept per page in that browser (`batches.inventory`, `batches.nationwide`) for 24 hours after it was last changed, then goes back to the latest sheet; "latest" is kept as such, so a newer sheet takes its place. Reset filters also goes back to it, and an old link with `scope=all` ticks every sheet. Before the first import (an empty `nationwide_imports`), every car is shown.
 
-The Price Check, Grounded, Nationwide and Final report pages don't use batches: Price Check always shows every car in the uploaded file.
+The Price Check, Grounded and Final report pages don't use batches (Price Check always shows every car in the uploaded file), and neither does the nationwide sheet the Nationwide page's compare downloads: it has every uploaded VIN that's in the database.
 
 Migration `004_imports.sql` treats the cars saved at the newest `timestamp` as the first import, so existing data keeps working.
 
 ## Nationwide compare
 
-The second box on the Nationwide page takes the Avis inventory export (.csv or .xlsx with a VIN column and a price column, the same files the price check reads). It only reads the database:
+The second box on the Nationwide page takes the Avis inventory export (.csv or .xlsx with a VIN column and a price column, the same files the price check reads) and has two buttons. Neither saves anything to the database:
 
-- **Not in the uploaded file** lists the cars of the most recent import whose VIN isn't in the file, the most common make and model first. The **Pivot table** toggle shows the number of each make and model instead, and is remembered in that browser (`nationwide.missingPivot`). With the pivot showing, **Separate Years** adds a Year column and counts by year, make and model (remembered in `nationwide.separateYears`). **Export CSV** downloads the table as it's shown, including the pivot's total row.
-- A nationwide sheet of the file's VINs downloads as `<FILENAME_PREFIX_NATIONWIDE>from_vins_YYYY-MM-DD.xlsx`. Every detail comes from `cars` (any import, not just the latest). It isn't archived in `ABSOLUTE_DIRECTORY`.
-- VINs that aren't in the database are ignored. Cars whose most recent import had them at an unknown airport code (in `unmapped_cars`, and not imported normally since) are left off the sheet, even if `cars` has their details from an earlier import, and "Unknown airport codes present." shows in red above the table.
+- **Show sold cars** fills the **Not in the uploaded file** table: it lists the cars of the sheets picked in its sheet menu (the latest by default; see [Sheet batches](#sheet-batches)) whose VIN isn't in the file, the most common make and model first. The **Pivot table** toggle shows the number of each make and model instead, and is remembered in that browser (`nationwide.missingPivot`). With the pivot showing, **Separate Years** adds a Year column and counts by year, make and model (remembered in `nationwide.separateYears`). **Export CSV** downloads the table as it's shown, including the pivot's total row.
+- **Generate updated unsold car list** downloads a nationwide sheet of the file's VINs, laid out exactly like Generate and save's, as `<FILENAME_PREFIX_NATIONWIDE>unsold_YYYY-MM-DD.xlsx`. Every detail comes from `cars`, whichever import the car came from; the sheet menu doesn't affect it. It isn't archived in `ABSOLUTE_DIRECTORY`.
+- VINs that aren't in the database are ignored. Cars whose most recent import had them at an unknown airport code (in `unmapped_cars`, and not imported normally since) are left off the unsold car list, even if `cars` has their details from an earlier import (the download's message says how many), and "Unknown airport codes present." shows in red above the sold cars table.
 
 ## Fix airport codes
 

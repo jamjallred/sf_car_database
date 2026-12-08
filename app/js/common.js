@@ -343,6 +343,7 @@
         if (!batches.length) return ["All cars", "No nationwide sheet has been saved yet, so every car is shown"];
         const cars = ticked.reduce((n, o) => n + o.cars, 0).toLocaleString();
         if (ticked.length === 1 && ticked[0].value === "latest") return [`Latest sheet (${ticked[0].short})`, `The cars on the latest nationwide sheet: ${cars}. Tick older sheets to add their cars too.`];
+        if (ticked.length === 1) return [`Sheet of ${ticked[0].short}`, `The ${cars} cars from the sheet of ${ticked[0].short} that weren't on a later sheet`];
         return [`${ticked.length} sheets: ${ticked.map((o) => o.short).join(", ")}`, `${cars} cars from the sheets of ${ticked.map((o) => o.short).join(", ")}`];
       },
     });

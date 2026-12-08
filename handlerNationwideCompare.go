@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -20,37 +23,37 @@ type makeModelCount struct {
 	Count int    `json:"count"`
 }
 
-type compareSheet struct {
-	Name string `json:"name"`
-	Rows int    `json:"rows"`
-	Data []byte `json:"data"` // the .xlsx, base64 in JSON
-}
-
 type compareResult struct {
-	Latest     *importJSON      `json:"latest"`
-	Duplicates int              `json:"duplicates"`
-	NoVIN      int              `json:"noVin"`
-	Missing    []carJSON        `json:"missing"` // on the latest nationwide sheet, not in the upload
-	Pivot      []makeModelCount `json:"pivot"`   // Missing by make and model
-	// Some uploaded cars are at an airport code that isn't in the map, so
-	// they were left off Sheet.
-	UnknownCodes bool          `json:"unknownCodes"`
-	Sheet        *compareSheet `json:"sheet"` // nil when no uploaded VIN can go on it
+	Latest     *importJSON `json:"latest"`
+	Duplicates int         `json:"duplicates"`
+	NoVIN      int         `json:"noVin"`
+	// The upload's VINs, so the page can ask for Missing again for other
+	// batches (POST /api/nationwide/missing) without sending the file again.
+	Vins []string `json:"vins"`
+	missingJSON
+	// Some uploaded cars are at an airport code that isn't in the map, so the
+	// unsold car list leaves them off.
+	UnknownCodes bool `json:"unknownCodes"`
 }
 
-// POST /api/nationwide/compare — the Avis inventory export (.csv or .xlsx) in
-// multipart field "file". Returns the latest nationwide sheet's cars that
-// aren't in it, and a nationwide sheet of the uploaded VINs built from their
-// details in the database. Uploaded VINs that aren't in the cars table,
-// or are at an unknown airport code, are left off. Only reads the database;
-// the sheet isn't archived.
+// The cars of some batches that aren't in an upload.
+type missingJSON struct {
+	Batches []int64          `json:"batches"` // the batches compared with (see handlerBatches)
+	Missing []carJSON        `json:"missing"` // their cars that aren't in the upload
+	Pivot   []makeModelCount `json:"pivot"`   // Missing by make and model
+}
+
+// POST /api/nationwide/compare?batch=16&batch=15 — the Avis inventory export
+// (.csv or .xlsx) in multipart field "file". Returns the cars of those
+// batches (the latest sheet's by default) that aren't in it: the sold cars
+// ("Show sold cars"). Only reads the database.
 func (cfg *apiConfig) handlerNationwideCompare(w http.ResponseWriter, r *http.Request) {
 	up, err := readCarList(w, r)
 	if err != nil {
 		respondErr(w, r, err, "could not read the spreadsheet")
 		return
 	}
-	res, err := cfg.compareNationwide(r.Context(), up)
+	res, err := cfg.compareNationwide(r.Context(), up, r.URL.Query())
 	if err != nil {
 		respondErr(w, r, err, "could not compare the spreadsheet with the latest nationwide sheet")
 		return
@@ -58,7 +61,7 @@ func (cfg *apiConfig) handlerNationwideCompare(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (cfg *apiConfig) compareNationwide(ctx context.Context, up priceCheckUpload) (compareResult, error) {
+func (cfg *apiConfig) compareNationwide(ctx context.Context, up priceCheckUpload, qs url.Values) (compareResult, error) {
 	res := compareResult{Duplicates: up.Duplicates, NoVIN: up.NoVIN}
 	if len(up.Rows) == 0 {
 		return res, badRequest("no cars with a VIN were found in that file")
@@ -72,36 +75,90 @@ func (cfg *apiConfig) compareNationwide(ctx context.Context, up priceCheckUpload
 	}
 	res.Latest = latest
 
-	onSheet, err := cfg.dbQueries.SearchCars(ctx, database.SearchCarsParams{ImportIds: []int64{latest.ID}, Lim: math.MaxInt32})
-	if err != nil {
-		return res, err
-	}
 	vins := make([]string, len(up.Rows))
 	for i, row := range up.Rows {
 		vins[i] = row.VIN
 	}
-	missing, pivot := missingCars(onSheet, vins)
-	res.Pivot = pivot
-	res.Missing = make([]carJSON, len(missing))
-	for i, c := range missing {
-		res.Missing[i] = toCarJSON(c, nil, nil, latest)
-	}
-
-	found, err := cfg.dbQueries.SearchCars(ctx, database.SearchCarsParams{Vins: vins, Lim: math.MaxInt32})
-	if err != nil {
+	res.Vins = vins
+	if res.missingJSON, err = cfg.missingFrom(ctx, selectedBatches(qs, latest), vins, latest); err != nil {
 		return res, err
 	}
-	byVIN := make(map[string]database.Car, len(found))
-	for _, c := range found {
-		byVIN[c.Vin] = c
-	}
-	// A car that has moved to an unknown code still has its details from an
-	// earlier import in cars.
+
 	unknown, err := cfg.dbQueries.UnknownCodeVins(ctx, vins)
 	if err != nil {
 		return res, err
 	}
 	res.UnknownCodes = len(unknown) > 0
+	return res, nil
+}
+
+// POST /api/nationwide/unsold_sheet — the Avis inventory export (.csv or
+// .xlsx) in multipart field "file". Downloads a nationwide sheet of the
+// uploaded VINs ("Generate updated unsold car list"), laid out exactly like
+// /api/create_sheet's, with each car's details from the database whichever
+// import it came from. VINs that aren't in the database, or whose latest
+// import had them at an unknown airport code, are left off. Only reads the
+// database; the sheet isn't archived. X-Sheet-Summary says how many cars are
+// on it.
+func (cfg *apiConfig) handlerUnsoldSheet(w http.ResponseWriter, r *http.Request) {
+	up, err := readCarList(w, r)
+	if err != nil {
+		respondErr(w, r, err, "could not read the spreadsheet")
+		return
+	}
+	if len(up.Rows) == 0 {
+		respondErr(w, r, badRequest("no cars with a VIN were found in that file"), "")
+		return
+	}
+	rows, unknown, err := cfg.unsoldRows(r.Context(), up)
+	if err != nil {
+		respondErr(w, r, err, "could not build the unsold car list")
+		return
+	}
+	if len(rows) == 0 {
+		respondErr(w, r, badRequest("no VIN in the file can go on a sheet (none is in the database at a known airport code), so there's nothing to download"), "")
+		return
+	}
+	wb, err := excelutils.BuildNationwide(rows)
+	if err != nil {
+		respondErr(w, r, err, "could not build the unsold car list")
+		return
+	}
+	defer wb.Close()
+	var buf bytes.Buffer
+	if err := wb.Write(&buf); err != nil {
+		respondErr(w, r, err, "could not build the unsold car list")
+		return
+	}
+	summary := plural(len(rows), "car", "cars")
+	if unknown > 0 {
+		summary += fmt.Sprintf(" (%s at unknown airport codes left off)", plural(unknown, "car", "cars"))
+	}
+	w.Header().Set("X-Sheet-Summary", summary)
+	sendXLSX(w, buf.Bytes(), cfg.nationwidePrefix+"unsold_"+time.Now().Format("2006-01-02")+".xlsx")
+}
+
+// unsoldRows returns a nationwide sheet row for each uploaded VIN that's in
+// the database, in the upload's order, and how many were left off because
+// their latest import had them at an unknown airport code (a car that moved
+// there still has its old location in cars).
+func (cfg *apiConfig) unsoldRows(ctx context.Context, up priceCheckUpload) ([][]string, int, error) {
+	vins := make([]string, len(up.Rows))
+	for i, row := range up.Rows {
+		vins[i] = row.VIN
+	}
+	found, err := cfg.dbQueries.SearchCars(ctx, database.SearchCarsParams{Vins: vins, Lim: math.MaxInt32})
+	if err != nil {
+		return nil, 0, err
+	}
+	byVIN := make(map[string]database.Car, len(found))
+	for _, c := range found {
+		byVIN[c.Vin] = c
+	}
+	unknown, err := cfg.dbQueries.UnknownCodeVins(ctx, vins)
+	if err != nil {
+		return nil, 0, err
+	}
 	for _, v := range unknown {
 		delete(byVIN, v)
 	}
@@ -111,24 +168,69 @@ func (cfg *apiConfig) compareNationwide(ctx context.Context, up priceCheckUpload
 			rows = append(rows, nationwideRow(c))
 		}
 	}
-	if len(rows) == 0 {
-		return res, nil
-	}
+	return rows, len(unknown), nil
+}
 
-	wb, err := excelutils.BuildNationwide(rows)
+// missingFrom returns the cars of the batches whose VIN isn't in vins.
+func (cfg *apiConfig) missingFrom(ctx context.Context, batches []int64, vins []string, latest *importJSON) (missingJSON, error) {
+	out := missingJSON{Batches: batches}
+	cars, err := cfg.dbQueries.SearchCars(ctx, database.SearchCarsParams{ImportIds: batches, Lim: math.MaxInt32})
 	if err != nil {
-		return res, err
+		return out, err
 	}
-	defer wb.Close()
-	var buf bytes.Buffer
-	if err := wb.Write(&buf); err != nil {
-		return res, err
+	missing, pivot := missingCars(cars, vins)
+	out.Pivot = pivot
+	out.Missing = make([]carJSON, len(missing))
+	for i, c := range missing {
+		out.Missing[i] = toCarJSON(c, nil, nil, latest)
 	}
-	res.Sheet = &compareSheet{
-		Name: cfg.nationwidePrefix + "from_vins_" + time.Now().Format("2006-01-02") + ".xlsx",
-		Rows: len(rows), Data: buf.Bytes(),
+	return out, nil
+}
+
+// POST /api/nationwide/missing — JSON {vins: [...], batch: [16, 15]} (the
+// vins from an earlier /api/nationwide/compare; without batch, the latest
+// sheet's) → {latest, batches, missing, pivot}: the cars of those batches
+// that aren't among the VINs. Reads nothing but the database.
+func (cfg *apiConfig) handlerNationwideMissing(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Vins  []string `json:"vins"`
+		Batch []int64  `json:"batch"`
 	}
-	return res, nil
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "expected JSON like {\"vins\": [\"…\"], \"batch\": [16]}")
+		return
+	}
+	if len(req.Vins) > 50000 {
+		writeError(w, http.StatusBadRequest, "too many VINs")
+		return
+	}
+	ctx := r.Context()
+	latest, err := cfg.latestImport(ctx)
+	if err != nil {
+		respondErr(w, r, err, "could not compare with the nationwide sheets")
+		return
+	}
+	if latest == nil {
+		writeError(w, http.StatusBadRequest, "no nationwide sheet has been generated yet, so there's nothing to compare with")
+		return
+	}
+	batches := req.Batch
+	if batches == nil {
+		batches = []int64{latest.ID}
+	}
+	vins := make([]string, len(req.Vins))
+	for i, v := range req.Vins {
+		vins[i] = normalizeVIN(v)
+	}
+	res, err := cfg.missingFrom(ctx, batches, vins, latest)
+	if err != nil {
+		respondErr(w, r, err, "could not compare with the nationwide sheets")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Latest *importJSON `json:"latest"`
+		missingJSON
+	}{latest, res})
 }
 
 // missingCars returns the cars whose VIN isn't in vins, those of the most

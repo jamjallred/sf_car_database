@@ -1,7 +1,10 @@
-// Nationwide page: compare an uploaded inventory export with the latest
-// nationwide sheet. The server returns the sheet's cars that aren't in the
-// file (shown as a table or a pivot of their makes and models, by year too if
-// asked) and a nationwide sheet of the file's VINs (downloaded).
+// Nationwide page, inventory export box. "Show sold cars" compares the file
+// with the nationwide sheets picked (the latest by default): the server
+// returns those sheets' cars that aren't in the file, shown as a table or a
+// pivot of their makes and models (by year too if asked). Picking other
+// sheets asks again with the file's VINs, so the file isn't sent or read
+// again. "Generate updated unsold car list" downloads a nationwide sheet of
+// the file's cars.
 document.addEventListener("DOMContentLoaded", () => {
   "use strict";
 
@@ -11,6 +14,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("compare-form");
   const input = form.querySelector('input[type="file"]');
   const btn = form.querySelector('button[type="submit"]');
+  const unsoldBtn = document.getElementById("unsold-btn");
   const status = form.querySelector(".status");
   const section = document.getElementById("missing");
   const info = document.getElementById("missing-info");
@@ -18,6 +22,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.getElementById("pivot-toggle");
   const yearsBox = document.getElementById("separate-years");
   const exportBtn = document.getElementById("missing-export");
+  // Which nationwide sheets' cars to compare with (common.js), remembered
+  // for 24 hours like the Inventory page's.
+  const batchFilter = SF.batchPicker(document.getElementById("batch-filter"), { page: "nationwide", onChange: () => refreshMissing() });
+  let missingReq = 0;
 
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -87,7 +95,7 @@ document.addEventListener("DOMContentLoaded", () => {
     table.tHead.innerHTML = `<tr>${cols.map((c) => `<th scope="col"${cls(c)}>${c.label}</th>`).join("")}</tr>`;
     table.tBodies[0].innerHTML = rows.length
       ? rows.map((r) => `<tr>${cols.map((c) => `<td${cls(c)}>${esc(c.get(r))}</td>`).join("")}</tr>`).join("")
-      : `<tr><td class="empty" colspan="${cols.length}">Every car on the latest Nationwide sheet is in the file.</td></tr>`;
+      : `<tr><td class="empty" colspan="${cols.length}">Every car on ${esc(batchFilter.phrase)} is in the file.</td></tr>`;
 
     table.deleteTFoot();
     if (total) {
@@ -97,11 +105,33 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function showMissing() {
-    const when = new Date(result.latest.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    info.textContent = `${count(result.missing.length, "car", "cars")} of the ${result.latest.cars.toLocaleString()} on the Nationwide sheet from ${when} · ${count(result.pivot.length, "make and model", "makes and models")}`;
+    info.classList.remove("err");
+    info.textContent = `${count(result.missing.length, "car", "cars")} from ${batchFilter.phrase} · ${count(result.pivot.length, "make and model", "makes and models")}`;
     document.getElementById("unknown-codes").hidden = !result.unknownCodes;
     section.hidden = false;
     render();
+  }
+
+  // Compare the file's VINs with the sheets now picked. Only the newest
+  // answer is shown if the picks change again while one is on its way.
+  async function refreshMissing() {
+    if (!result) return;
+    const id = ++missingReq;
+    info.textContent = "Updating…";
+    try {
+      const res = await SF.fetchJSON("/api/nationwide/missing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vins: result.vins, batch: batchFilter.ids }),
+      });
+      if (id !== missingReq || !result) return;
+      Object.assign(result, { missing: res.missing, pivot: res.pivot, batches: res.batches });
+      showMissing();
+    } catch (err) {
+      if (id !== missingReq) return;
+      info.classList.add("err");
+      info.textContent = `Couldn't update the table: ${err.message}`;
+    }
   }
 
   toggle.addEventListener("click", () => {
@@ -135,40 +165,58 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ---------- upload ----------
 
-  function downloadSheet(sheet) {
-    const bytes = Uint8Array.from(atob(sheet.data), (c) => c.charCodeAt(0));
-    SF.download(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), sheet.name);
-  }
-
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (btn.disabled) return;
-    if (!input.files.length) {
-      SF.setStatus(status, "err", "Please choose the inventory export first.");
-      return;
-    }
+    if (btn.disabled || !haveFile()) return;
     SF.setBusy(btn, true, "Comparing…");
+    unsoldBtn.disabled = true;
     SF.setStatus(status, "info", "Uploading and comparing…");
     section.hidden = true; // don't leave an earlier file's table up
     result = null;
+    missingReq++; // drop any update still on its way for the last file
     try {
-      result = await SF.fetchJSON("/api/nationwide/compare", { method: "POST", body: new FormData(form) });
+      await batchFilter.ready;
+      const url = "/api/nationwide/compare?" + batchFilter.addParams(new URLSearchParams());
+      result = await SF.fetchJSON(url, { method: "POST", body: new FormData(form) });
       showMissing();
 
       const notes = [];
       if (result.duplicates) notes.push(`${count(result.duplicates, "duplicate VIN", "duplicate VINs")} skipped`);
       if (result.noVin) notes.push(`${count(result.noVin, "row", "rows")} without a VIN skipped`);
-      const extra = notes.length ? ` ${notes.join(", ")}.` : "";
-      if (result.sheet) {
-        downloadSheet(result.sheet);
-        SF.setStatus(status, "ok", `Downloaded ${result.sheet.name}: ${count(result.sheet.rows, "car", "cars")}.${extra}`);
-      } else {
-        SF.setStatus(status, "warn", `No VIN in the file can go on a sheet, so there's nothing to download.${extra}`);
-      }
+      SF.setStatus(status, "ok", `Compared the file's ${count(result.vins.length, "VIN", "VINs")}: ${count(result.missing.length, "sold car", "sold cars")} below.${notes.length ? ` ${notes.join(", ")}.` : ""}`);
     } catch (err) {
       SF.setStatus(status, "err", err.message);
     } finally {
       SF.setBusy(btn, false);
+      unsoldBtn.disabled = false;
+    }
+  });
+
+  function haveFile() {
+    if (input.files.length) return true;
+    SF.setStatus(status, "err", "Please choose the inventory export first.");
+    return false;
+  }
+
+  // Generate updated unsold car list: a nationwide sheet of the file's cars.
+  // The sold cars table, if any, stays as it is.
+  unsoldBtn.addEventListener("click", async () => {
+    if (unsoldBtn.disabled || !haveFile()) return;
+    SF.setBusy(unsoldBtn, true, "Generating…");
+    btn.disabled = true;
+    SF.setStatus(status, "info", "Uploading and generating the unsold car list…");
+    try {
+      const resp = await fetch("/api/nationwide/unsold_sheet", { method: "POST", body: new FormData(form) });
+      if (!resp.ok) throw new Error(await SF.errorMessage(resp));
+      const name = SF.filenameFrom(resp, "nationwide_unsold.xlsx");
+      SF.download(await resp.blob(), name);
+      const summary = resp.headers.get("X-Sheet-Summary");
+      SF.setStatus(status, "ok", `Downloaded ${name}${summary ? `: ${summary}` : ""}.`);
+    } catch (err) {
+      SF.setStatus(status, "err", err.message);
+    } finally {
+      SF.setBusy(unsoldBtn, false);
+      btn.disabled = false;
     }
   });
 

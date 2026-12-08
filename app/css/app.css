@@ -599,6 +599,7 @@ main.full { max-width: 1640px; }
 .missing .check input { margin: 0; accent-color: var(--accent); }
 .missing h2 { margin: 0; font-size: 17px; }
 .missing .toolbar p { margin: 2px 0 0; font-size: 14px; }
+.missing .batch-filter { width: fit-content; max-width: 100%; margin: 0 0 10px; }
 .unknown-codes { margin: 0 0 8px; color: var(--err); font-size: 14px; }
 .missing-wrap { max-height: calc(100vh - 150px); overflow: auto; }
 #missing-table th { cursor: default; z-index: 1; }
@@ -620,3 +621,4 @@ main.full { max-width: 1640px; }
 .code-input[data-field="state"] { text-transform: uppercase; }
 .code-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 #codes tr.row-invalid td.code-cell .code-input { border-color: var(--err); background: var(--err-soft); }
+#missing-info.err { color: var(--err); }

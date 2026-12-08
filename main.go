@@ -145,6 +145,8 @@ func (cfg *apiConfig) routes() http.Handler {
 	mux.HandleFunc("POST /api/notes", cfg.handlerNotes)
 	mux.HandleFunc("POST /api/create_sheet", cfg.handlerCreateSheet)
 	mux.HandleFunc("POST /api/nationwide/compare", cfg.handlerNationwideCompare)
+	mux.HandleFunc("POST /api/nationwide/missing", cfg.handlerNationwideMissing)
+	mux.HandleFunc("POST /api/nationwide/unsold_sheet", cfg.handlerUnsoldSheet)
 	mux.HandleFunc("POST /api/generate_grounded", cfg.handlerGenerateGrounded)
 	mux.HandleFunc("POST /api/generate_final_report", cfg.handlerGenerateFinalReport)
 	mux.HandleFunc("POST /api/saveToDB", cfg.handlerSaveToDB)

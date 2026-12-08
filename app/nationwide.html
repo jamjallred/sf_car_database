@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nationwide sheet · SF Car Database</title>
-  <link rel="stylesheet" href="/app/static/css/app.css?v=15">
-  <script src="/app/static/js/common.js?v=4" defer></script>
+  <link rel="stylesheet" href="/app/static/css/app.css?v=16">
+  <script src="/app/static/js/common.js?v=5" defer></script>
 </head>
 <body>
   <header id="topbar" class="topbar"></header>
@@ -32,8 +32,8 @@
     </form>
 
     <form class="card" id="compare-form" novalidate>
-      <h2>Compare with the latest Nationwide sheet</h2>
-      <p class="sub">Avis inventory export (.csv or .xlsx). Lists the latest Nationwide sheet's cars that aren't in the file, and downloads a Nationwide sheet of the file's VINs using the details in the database. Nothing from the file is saved to the database.</p>
+      <h2>Compare with the Nationwide sheets</h2>
+      <p class="sub">Avis inventory export (.csv or .xlsx). <b>Show sold cars</b> lists the cars of the Nationwide sheets picked (the latest by default) that aren't in the file. <b>Generate updated unsold car list</b> downloads a Nationwide sheet of the file's cars, with their details from the database whenever they were added. Nothing from the file is saved to the database.</p>
       <label class="dropzone" data-label="the inventory export">
         <input type="file" name="file" accept=".csv,.xlsx" required>
         <span class="dz-icon"></span>
@@ -42,7 +42,10 @@
           <span class="dz-hint">or click to browse · .csv or .xlsx</span>
         </span>
       </label>
-      <div class="actions"><button class="btn" type="submit"><span class="spinner"></span><span class="label">Compare and generate sheet</span></button></div>
+      <div class="actions">
+        <button class="btn" type="submit"><span class="spinner"></span><span class="label">Show sold cars</span></button>
+        <button class="btn" id="unsold-btn" type="button"><span class="spinner"></span><span class="label">Generate updated unsold car list</span></button>
+      </div>
       <div class="status" role="status"></div>
     </form>
     </div>
@@ -58,6 +61,7 @@
           <button class="btn secondary toggle" id="pivot-toggle" type="button" aria-pressed="false" title="Show how many of each Make and Model are in this table">Pivot table</button>
         </div>
       </div>
+      <div id="batch-filter" title="Which nationwide sheets' cars to compare with the file"></div>
       <label class="check" id="years-label" hidden><input type="checkbox" id="separate-years"> Separate Years</label>
       <p class="unknown-codes" id="unknown-codes" role="alert" hidden>Unknown airport codes present.</p>
       <div class="table-wrap missing-wrap">
@@ -66,6 +70,6 @@
     </section>
   </main>
 
-  <script src="/app/static/js/nationwide.js?v=4" defer></script>
+  <script src="/app/static/js/nationwide.js?v=6" defer></script>
 </body>
 </html>
